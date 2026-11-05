@@ -1,6 +1,5 @@
 import { z } from "zod";
 import {
-  SerpApiStopCrawlOnMatchInfo,
   SerpGoogleLocalFinderLiveAdvancedRequestInfo,
   SerpGoogleMapsLiveAdvancedRequestInfo,
   SerpGoogleOrganicLiveAdvancedRequestInfo,
@@ -24,23 +23,31 @@ function clampSerpDepth(depth: number): number {
 }
 
 /**
- * Stop crawling SERP pages once the target domain is found — DataForSEO only
- * bills the pages crawled, so a page-1 ranking at depth 20 costs one page
- * instead of two. Matching is restricted to organic results and uses
- * with_subdomains, mirroring buildRankCheckResult exactly: without
- * find_targets_in, a sitelink or PAA mention could stop the crawl before the
- * domain's organic listing and record a false "not ranking".
+ * DataForSEO rejects Google Organic tasks that carry these parameters from
+ * 2026-11-23. The SDK's toJSON always writes `stop_crawl_on_match: null`
+ * even when unset, so strip the keys from the serialized body.
  */
-function stopCrawlOnTarget(targetDomain: string) {
-  return {
-    stop_crawl_on_match: [
-      new SerpApiStopCrawlOnMatchInfo({
-        match_value: targetDomain,
-        match_type: "with_subdomains",
-      }),
-    ],
-    find_targets_in: ["organic"],
+const RETIRED_ORGANIC_SERP_PARAMS = [
+  "stop_crawl_on_match",
+  "target_search_mode",
+  "find_targets_in",
+  "ignore_targets_in",
+] as const;
+
+function withoutRetiredSerpParams<
+  T extends { toJSON(data?: unknown): unknown },
+>(request: T): T {
+  const serialize = request.toJSON.bind(request);
+  request.toJSON = (data?: unknown) => {
+    const json = serialize(data);
+    if (json && typeof json === "object") {
+      for (const key of RETIRED_ORGANIC_SERP_PARAMS) {
+        Reflect.deleteProperty(json, key);
+      }
+    }
+    return json;
   };
+  return request;
 }
 
 // Kept as a hand-written schema: the SDK's BaseSerpApiElementItem type omits
@@ -88,14 +95,16 @@ export async function fetchLiveSerp(input: {
   languageCode: string;
 }): Promise<DataforseoApiResponse<SerpLiveItem[]>> {
   const response = await serpApi().googleOrganicLiveAdvanced([
-    new SerpGoogleOrganicLiveAdvancedRequestInfo({
-      keyword: input.keyword,
-      location_code: input.locationCode,
-      language_code: input.languageCode,
-      device: "desktop",
-      os: "windows",
-      depth: 100,
-    }),
+    withoutRetiredSerpParams(
+      new SerpGoogleOrganicLiveAdvancedRequestInfo({
+        keyword: input.keyword,
+        location_code: input.locationCode,
+        language_code: input.languageCode,
+        device: "desktop",
+        os: "windows",
+        depth: 100,
+      }),
+    ),
   ]);
   const task = assertOk(response);
   return {
@@ -156,15 +165,16 @@ export async function fetchRankCheckSerp(input: {
     ? { location_name: input.locationName }
     : { location_code: input.locationCode };
   const response = await serpApi().googleOrganicLiveAdvanced([
-    new SerpGoogleOrganicLiveAdvancedRequestInfo({
-      keyword: input.keyword,
-      ...locationParams,
-      language_code: input.languageCode,
-      device: input.device,
-      os: input.device === "desktop" ? "windows" : "android",
-      depth,
-      ...stopCrawlOnTarget(input.targetDomain),
-    }),
+    withoutRetiredSerpParams(
+      new SerpGoogleOrganicLiveAdvancedRequestInfo({
+        keyword: input.keyword,
+        ...locationParams,
+        language_code: input.languageCode,
+        device: input.device,
+        os: input.device === "desktop" ? "windows" : "android",
+        depth,
+      }),
+    ),
   ]);
 
   // "No Search Results" (40501) is valid for obscure/new keywords — treat as an
@@ -218,8 +228,8 @@ export async function postRankCheckTasks(input: {
     ? { location_name: input.locationName }
     : { location_code: input.locationCode };
   const response = await serpApi().googleOrganicTaskPost(
-    input.tasks.map(
-      (task) =>
+    input.tasks.map((task) =>
+      withoutRetiredSerpParams(
         new SerpGoogleOrganicTaskPostRequestInfo({
           keyword: task.keyword,
           ...locationParams,
@@ -227,15 +237,11 @@ export async function postRankCheckTasks(input: {
           device: task.device,
           os: task.device === "desktop" ? "windows" : "android",
           depth,
-          // Queued tasks are billed provisionally at full depth at post time;
-          // task_get later reports the reduced actual cost when the crawl
-          // stopped early. We meter customers on the post-time amount —
-          // collection-time metering is a possible future optimization.
-          ...stopCrawlOnTarget(input.targetDomain),
           // Echoed back on the response entry and task_get; used to map a
           // DataForSEO task id back to our keyword without relying on order.
           tag: `${task.keywordId}:${task.device}`,
         }),
+      ),
     ),
   );
 
@@ -286,9 +292,8 @@ type RankCheckTaskOutcome =
 /**
  * Collect one queued task's result. Deliberately not metered and not wrapped
  * in the billing envelope: collection is free (the task was charged at
- * task_post), and the task_get response carries the task's settled cost
- * (reduced when stop_crawl_on_match ended the crawl early) — running it
- * through the metering seam would charge the customer twice.
+ * task_post), and the task_get response carries the task's settled cost —
+ * running it through the metering seam would charge the customer twice.
  */
 export async function fetchRankCheckTaskResult(input: {
   taskId: string;

@@ -71,18 +71,20 @@ describe("rank check task queue", () => {
       ),
     ).toEqual(["https://api.dataforseo.com/v3/serp/google/organic/task_post"]);
 
-    // Every posted task asks DataForSEO to stop crawling at the target's
-    // organic listing — that is what cuts the actual crawl cost for ranking
-    // domains without false "not ranking" stops on sitelinks/PAA mentions.
-    const stopCrawl = {
-      stop_crawl_on_match: [
-        { match_value: "example.com", match_type: "with_subdomains" },
-      ],
-      find_targets_in: ["organic"],
-    };
-    expect(
-      parseDataforseoRequestBody(fetchMock.mock.calls[0]?.[1]),
-    ).toMatchObject([stopCrawl, stopCrawl, stopCrawl]);
+    // No posted task carries the SERP parameters DataForSEO rejects from
+    // 2026-11-23 (stop_crawl_on_match, find_targets_in, target_search_mode,
+    // ignore_targets_in), and depth is passed through unchanged.
+    const body = parseDataforseoRequestBody(fetchMock.mock.calls[0]?.[1]);
+    expect(body).toMatchObject([{ depth: 20 }, { depth: 20 }, { depth: 20 }]);
+    const rawBody = JSON.stringify(body);
+    for (const key of [
+      "stop_crawl_on_match",
+      "find_targets_in",
+      "target_search_mode",
+      "ignore_targets_in",
+    ]) {
+      expect(rawBody).not.toContain(`"${key}"`);
+    }
     expect(result.data).toEqual([
       {
         keyword: "alpha",
