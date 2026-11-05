@@ -6,6 +6,7 @@ vi.mock("@/server/lib/runtime-env", () => ({
 
 import {
   fetchRankCheckTaskResult,
+  fetchReadyRankCheckTaskIds,
   postRankCheckTasks,
 } from "@/server/lib/dataforseo/serp";
 
@@ -175,5 +176,47 @@ describe("rank check task queue", () => {
         serpFeatures: ["organic"],
       },
     });
+  });
+
+  it("lists ready task ids with one free tasks_ready request", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        status_code: 20000,
+        tasks: [
+          {
+            status_code: 20000,
+            result: [{ id: "task-a" }, { id: "task-c" }, { id: null }],
+          },
+        ],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const ready = await fetchReadyRankCheckTaskIds();
+
+    expect(ready).toEqual(new Set(["task-a", "task-c"]));
+    expect(
+      fetchMock.mock.calls.map(([url]) =>
+        typeof url === "string" || url instanceof URL
+          ? url.toString()
+          : url.url,
+      ),
+    ).toEqual([
+      "https://api.dataforseo.com/v3/serp/google/organic/tasks_ready",
+    ]);
+  });
+
+  it("throws when tasks_ready fails so the round keeps its tasks pending", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>().mockResolvedValue(
+        Response.json({
+          status_code: 40100,
+          status_message: "Not authorized",
+        }),
+      ),
+    );
+
+    await expect(fetchReadyRankCheckTaskIds()).rejects.toThrow();
   });
 });

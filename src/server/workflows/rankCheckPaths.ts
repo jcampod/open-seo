@@ -2,6 +2,7 @@ import type { WorkflowStep } from "cloudflare:workers";
 import { RankTrackingRepository } from "@/server/features/rank-tracking/repositories/RankTrackingRepository";
 import {
   fetchRankCheckTaskResult,
+  fetchReadyRankCheckTaskIds,
   MAX_TASKS_PER_POST,
 } from "@/server/lib/dataforseo";
 import type {
@@ -13,6 +14,7 @@ import type {
 import type { RankTrackingConfig } from "@/types/schemas/rank-tracking";
 import { KEYWORDS_PER_BATCH } from "@/shared/rank-tracking";
 import { pgStep } from "@/server/workflows/pgStep";
+import { QUEUED_POLL_INTERVALS } from "@/server/workflows/rankCheckChunks";
 
 const SINGLE_ATTEMPT_STEP_CONFIG = {
   retries: { limit: 0, delay: "1 second" as const },
@@ -150,18 +152,9 @@ export async function runLiveCheck(
   }
 }
 
-// Poll cadence for queued tasks. Standard-priority tasks complete in ~5
-// minutes on average, so the first check waits 4 minutes; cumulative waits are
-// 4 / 6 / 8 / 10 / 12 / 15 minutes, after which stragglers fall back to the
-// live endpoint.
-const QUEUED_POLL_INTERVALS = [
-  "4 minutes",
-  "2 minutes",
-  "2 minutes",
-  "2 minutes",
-  "2 minutes",
-  "3 minutes",
-] as const;
+// Poll cadence (QUEUED_POLL_INTERVALS) lives in rankCheckChunks: it is part of
+// the per-instance subrequest budget. Standard-priority tasks complete in ~5
+// minutes on average; stragglers fall back to the live endpoint.
 
 /** Concurrent task_get requests within a collect step. */
 const TASK_GET_CONCURRENCY = 25;
@@ -169,12 +162,13 @@ const TASK_GET_CONCURRENCY = 25;
 /** Max task_get calls per collect round (bounds one round's fan-out). */
 const TASK_GETS_PER_COLLECT = 500;
 
-// Collect steps may issue hundreds of task_get calls, so they get more room
-// than SINGLE_ATTEMPT_STEP_CONFIG's 2-minute timeout. Unlike the metered
-// steps, retrying is safe and free: task_get isn't charged and snapshot
-// inserts are onConflictDoNothing.
+// Collect steps get more room than SINGLE_ATTEMPT_STEP_CONFIG's 2-minute
+// timeout but no step retries: a retry repeats tasks_ready and every ready
+// task_get, which on Workers Free spends the instance's 50-request budget
+// (see rankCheckChunks.ts). A failed round leaves its tasks pending for the
+// next round or the live fallback instead.
 const COLLECT_STEP_CONFIG = {
-  retries: { limit: 2, delay: "10 seconds" as const },
+  retries: { limit: 0, delay: "10 seconds" as const },
   timeout: "5 minutes" as const,
 };
 
@@ -200,8 +194,20 @@ async function collectQueuedRound(
   const stillPending: PostedRankCheckTask[] = [];
   const failed: PostedRankCheckTask[] = [];
 
-  for (let i = 0; i < tasks.length; i += TASK_GET_CONCURRENCY) {
-    const chunk = tasks.slice(i, i + TASK_GET_CONCURRENCY);
+  // One free tasks_ready call instead of a task_get per pending task per
+  // round: on Workers Free the instance only has 50 external requests.
+  let readyIds: Set<string>;
+  try {
+    readyIds = await fetchReadyRankCheckTaskIds();
+  } catch (error) {
+    console.warn(`[rank-check] ${ctx.runId} tasks_ready failed:`, error);
+    return { collected: 0, stillPending: [...tasks], failed };
+  }
+  const ready = tasks.filter((task) => readyIds.has(task.taskId));
+  stillPending.push(...tasks.filter((task) => !readyIds.has(task.taskId)));
+
+  for (let i = 0; i < ready.length; i += TASK_GET_CONCURRENCY) {
+    const chunk = ready.slice(i, i + TASK_GET_CONCURRENCY);
     const settled = await Promise.allSettled(
       chunk.map((task) =>
         fetchRankCheckTaskResult({

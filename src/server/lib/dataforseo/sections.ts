@@ -45,6 +45,7 @@ export {
   fetchLocalSerp,
   fetchRankCheckSerp,
   fetchRankCheckTaskResult,
+  fetchReadyRankCheckTaskIds,
   postRankCheckTasks,
 } from "@/server/lib/dataforseo/serp";
 

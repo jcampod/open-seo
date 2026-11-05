@@ -14,6 +14,12 @@ import {
   type QueuedCheckStats,
 } from "@/server/workflows/rankCheckPaths";
 import { pgStep } from "@/server/workflows/pgStep";
+import { splitKeywordsIntoChunks } from "@/server/workflows/rankCheckChunks";
+import {
+  runChunk,
+  runChunkedCheck,
+  type RankCheckParams,
+} from "@/server/workflows/rankCheckChunkRunner";
 import { createDataforseoClient } from "@/server/lib/dataforseo";
 import { captureServerEvent } from "@/server/lib/posthog";
 import { AppError } from "@/server/lib/errors";
@@ -32,22 +38,6 @@ const SINGLE_ATTEMPT_STEP_CONFIG = {
   retries: { limit: 0, delay: "1 second" as const },
   timeout: "2 minutes" as const,
 };
-
-interface RankCheckParams {
-  runId: string;
-  configId: string;
-  billingCustomer: BillingCustomerContext;
-  projectId: string;
-  domain: string;
-  locationCode: number;
-  languageCode: string;
-  locationName?: string;
-  devices: "both" | "desktop" | "mobile";
-  serpDepth: number;
-  trigger: "manual" | "scheduled";
-  keywordIds?: string[];
-  maxCostCredits?: number;
-}
 
 export async function prepareRankCheckKeywords(input: {
   runId: string;
@@ -274,6 +264,10 @@ export class RankCheckWorkflow extends WorkflowEntrypoint<
     event: WorkflowEvent<RankCheckParams>,
     step: WorkflowStep,
   ) {
+    if (event.payload.chunk) {
+      return runChunk(step, event.payload, event.payload.chunk);
+    }
+
     const {
       runId,
       configId,
@@ -350,9 +344,15 @@ export class RankCheckWorkflow extends WorkflowEntrypoint<
           locationName,
           runId,
         };
-        // Scheduled checks use DataForSEO's task queue (~30% of live cost);
-        // manual checks stay on the live endpoint for instant results.
-        if (trigger === "scheduled") {
+        const chunks = splitKeywordsIntoChunks(keywords, devices);
+        if (chunks.length > 1) {
+          const outcome = await runChunkedCheck(step, event.payload, chunks);
+          queueStats = trigger === "scheduled" ? outcome.queueStats : null;
+          batchError = outcome.batchError;
+        } else if (trigger === "scheduled") {
+          // Scheduled checks use DataForSEO's task queue (~30% of live
+          // cost); manual checks stay on the live endpoint for instant
+          // results.
           queueStats = await runQueuedCheck(step, checkContext);
         } else {
           await runLiveCheck(step, checkContext);

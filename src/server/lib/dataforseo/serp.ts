@@ -284,6 +284,28 @@ export async function postRankCheckTasks(input: {
   };
 }
 
+/**
+ * Ids of queued Google Organic tasks that are finished and not yet collected.
+ * One free request replaces a task_get per pending task per poll round, which
+ * is what keeps a run inside the Workers Free subrequest budget.
+ */
+export async function fetchReadyRankCheckTaskIds(): Promise<Set<string>> {
+  const response = await serpApi().googleOrganicTasksReady();
+  if (!response || response.status_code !== 20000) {
+    throw new AppError(
+      "INTERNAL_ERROR",
+      response?.status_message || "DataForSEO tasks_ready failed",
+    );
+  }
+  const ready = new Set<string>();
+  for (const task of response.tasks ?? []) {
+    for (const item of task.result ?? []) {
+      if (item?.id) ready.add(item.id);
+    }
+  }
+  return ready;
+}
+
 type RankCheckTaskOutcome =
   | { status: "pending" }
   | { status: "failed"; message: string }

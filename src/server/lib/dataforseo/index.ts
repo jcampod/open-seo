@@ -35,6 +35,9 @@ export const fetchRankCheckTaskResult: DataforseoSections["fetchRankCheckTaskRes
   async (input) =>
     (await loadDataforseoSections()).fetchRankCheckTaskResult(input);
 
+export const fetchReadyRankCheckTaskIds: DataforseoSections["fetchReadyRankCheckTaskIds"] =
+  async () => (await loadDataforseoSections()).fetchReadyRankCheckTaskIds();
+
 export const fetchBusinessDataTaskResult: DataforseoSections["fetchBusinessDataTaskResult"] =
   async (input) =>
     (await loadDataforseoSections()).fetchBusinessDataTaskResult(input);
