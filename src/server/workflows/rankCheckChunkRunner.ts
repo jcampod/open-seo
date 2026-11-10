@@ -6,6 +6,7 @@ import { pgStep } from "@/server/workflows/pgStep";
 import {
   aggregateChunkStats,
   chunkInstanceId,
+  parentStatusPolls,
 } from "@/server/workflows/rankCheckChunks";
 import {
   runLiveCheck,
@@ -38,17 +39,20 @@ export interface RankCheckParams {
 
 type KeywordEntry = { id: string; keyword: string };
 
-// A parent run waits for its child instances in 1-minute polls after a first
-// wait: queued children need ~15-16 minutes (polling window + live fallback),
-// live (manual) children finish in seconds. 30 polls leave ample slack.
-// Workflow binding calls count against Cloudflare's internal-services
-// subrequest allowance (1,000 on Workers Free), not the 50 external ones.
+// A parent run first waits for as long as its children should need: queued
+// children poll the queue for 25 minutes plus a short live fallback, live
+// (manual) children finish in seconds. It then polls sparingly, because
+// workflow binding calls spend the parent's own 50-request budget too
+// (2026-11-09: 1-minute polls of 4 children hit "Too many subrequests"
+// after ~10 polls and the run wrongly reported every chunk unfinished).
 const CHUNK_FIRST_WAIT = {
-  scheduled: "5 minutes",
+  scheduled: "27 minutes",
   manual: "30 seconds",
 } as const;
-const CHUNK_POLL_INTERVAL = "1 minute" as const;
-const CHUNK_MAX_POLLS = 30;
+const CHUNK_POLL_INTERVAL = {
+  scheduled: "3 minutes",
+  manual: "30 seconds",
+} as const;
 const CHUNK_TERMINAL_STATUSES = new Set(["complete", "errored", "terminated"]);
 
 type ChunkStatus = {
@@ -155,7 +159,8 @@ async function startAndAwaitChunks(
   await step.sleep("chunks-wait-first", CHUNK_FIRST_WAIT[payload.trigger]);
   // Settled statuses are kept; each poll only asks about unfinished children.
   const statuses = new Map<string, ChunkStatus>();
-  for (let poll = 0; poll < CHUNK_MAX_POLLS; poll++) {
+  const maxPolls = parentStatusPolls(ids.length);
+  for (let poll = 0; poll < maxPolls; poll++) {
     const open = ids.filter((id) => !statuses.has(id));
     const read = await pgStep(
       step,
@@ -166,8 +171,11 @@ async function startAndAwaitChunks(
     read.forEach((s, index) => {
       if (CHUNK_TERMINAL_STATUSES.has(s.status)) statuses.set(open[index], s);
     });
-    if (statuses.size === ids.length) break;
-    await step.sleep(`chunks-wait-${poll}`, CHUNK_POLL_INTERVAL);
+    if (statuses.size === ids.length || poll === maxPolls - 1) break;
+    await step.sleep(
+      `chunks-wait-${poll}`,
+      CHUNK_POLL_INTERVAL[payload.trigger],
+    );
   }
 
   const problems = ids.flatMap((id, index) => {

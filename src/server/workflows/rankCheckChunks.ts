@@ -13,7 +13,10 @@ export const FREE_PLAN_SUBREQUEST_LIMIT = 50;
 /** Keyword/device pairs one child instance checks. */
 export const CHUNK_MAX_TASKS = 12;
 
-/** Poll cadence for queued tasks; cumulative 4/6/8/10/12/15 minutes. */
+/** Poll cadence for queued tasks; cumulative 4/6/8/10/12/15/20/25 minutes.
+ *  Standard-queue tasks sometimes take 15-25 minutes (2026-11-09: about a
+ *  quarter were still queued at 15), and each one left goes to the ~3x
+ *  pricier live fallback, so the window reaches 25 minutes. */
 export const QUEUED_POLL_INTERVALS = [
   "4 minutes",
   "2 minutes",
@@ -21,7 +24,19 @@ export const QUEUED_POLL_INTERVALS = [
   "2 minutes",
   "2 minutes",
   "3 minutes",
+  "5 minutes",
+  "5 minutes",
 ] as const;
+
+/** Status polls a parent can afford for `chunkCount` children. Workflow
+ *  binding calls count against the parent's 50 as well (2026-11-09: the
+ *  parent hit "Too many subrequests" polling 4 children every minute):
+ *  one create and one stop (get + terminate) per child, plus get + status
+ *  per child per poll. */
+export function parentStatusPolls(chunkCount: number): number {
+  const budget = FREE_PLAN_SUBREQUEST_LIMIT - 5 - chunkCount * 3;
+  return Math.max(1, Math.floor(budget / (chunkCount * 2)));
+}
 
 /** Worst-case external requests one chunk makes: one task_post, one
  *  tasks_ready per poll round, then one task_get and one live fallback call

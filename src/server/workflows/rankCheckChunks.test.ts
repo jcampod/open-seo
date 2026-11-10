@@ -5,6 +5,8 @@ import {
   chunkInstanceId,
   externalRequestsPerChunk,
   FREE_PLAN_SUBREQUEST_LIMIT,
+  parentStatusPolls,
+  QUEUED_POLL_INTERVALS,
   splitKeywordsIntoChunks,
 } from "./rankCheckChunks";
 
@@ -43,6 +45,28 @@ describe("rank check chunks", () => {
     expect(externalRequestsPerChunk()).toBeLessThanOrEqual(
       FREE_PLAN_SUBREQUEST_LIMIT - 15,
     );
+  });
+
+  it("waits up to 25 minutes for the cheap queue before going live", () => {
+    const minutes = QUEUED_POLL_INTERVALS.reduce(
+      (sum, interval) => sum + Number.parseInt(interval, 10),
+      0,
+    );
+    expect(minutes).toBe(25);
+  });
+
+  it("keeps the parent's status polls inside its own request budget", () => {
+    // Workflow binding calls count against the parent's 50 too (seen live on
+    // 2026-11-09): one create and one stop (get + terminate) per child, two
+    // calls (get + status) per child per poll.
+    for (const chunks of [2, 3, 4, 5, 8]) {
+      const polls = parentStatusPolls(chunks);
+      expect(polls).toBeGreaterThanOrEqual(1);
+      expect(chunks * 3 + polls * chunks * 2).toBeLessThanOrEqual(
+        FREE_PLAN_SUBREQUEST_LIMIT - 5,
+      );
+    }
+    expect(parentStatusPolls(4)).toBe(4);
   });
 
   it("derives child instance ids from the run id", () => {
