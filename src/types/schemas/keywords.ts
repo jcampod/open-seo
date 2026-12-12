@@ -218,7 +218,9 @@ export const serpAnalysisSchema = z.object({
   locationName: z.string().trim().min(1).max(200).optional(),
   // Only the two depths the app offers: the default top-20 snapshot, and the
   // full 100 the SERP panel buys when a user pages past the loaded results.
-  // Each 10 of depth is another crawled Google page (~2.5 credits).
+  // Each 10 of depth would be another crawled Google page, but the DataForSEO
+  // client caps every request at MAX_SERP_DEPTH (one page), so both return
+  // the top 10.
   depth: z.union([z.literal(20), z.literal(100)]).default(20),
 });
 

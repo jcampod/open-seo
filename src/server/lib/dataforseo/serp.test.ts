@@ -6,9 +6,12 @@ vi.mock("@/server/lib/runtime-env", () => ({
 
 import {
   fetchLiveSerp,
+  fetchRankCheckSerp,
   fetchRankCheckTaskResult,
   postRankCheckTasks,
 } from "@/server/lib/dataforseo/serp";
+
+const ignore = () => undefined;
 
 function parseDataforseoRequestBody(init: RequestInit | undefined): unknown {
   const body = init?.body;
@@ -52,6 +55,106 @@ describe("live SERP", () => {
       data: [],
       billing: { costUsd: 0.002 },
     });
+  });
+});
+
+describe("SERP page limit", () => {
+  // This deployment only ever buys the first Google page: every further 10
+  // results is an extra DataForSEO charge.
+  it("never asks DataForSEO for more than one page of results", async () => {
+    // Only the request body matters here, so the response is never parsed.
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockRejectedValue(new Error("not under test"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchLiveSerp({
+      keyword: "aba",
+      locationCode: 2724,
+      languageCode: "es",
+      depth: 100,
+    }).catch(ignore);
+    await fetchLiveSerp({
+      keyword: "aba",
+      locationCode: 2724,
+      languageCode: "es",
+    }).catch(ignore);
+    await fetchRankCheckSerp({
+      keyword: "aba",
+      keywordId: "kw-1",
+      locationCode: 2724,
+      languageCode: "es",
+      device: "mobile",
+      targetDomain: "example.com",
+      depth: 100,
+    }).catch(ignore);
+    await postRankCheckTasks({
+      tasks: [{ keyword: "aba", keywordId: "kw-1", device: "desktop" }],
+      locationCode: 2724,
+      languageCode: "es",
+      depth: 100,
+      targetDomain: "example.com",
+    }).catch(ignore);
+
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(parseDataforseoRequestBody(init)).toMatchObject([{ depth: 10 }]);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  // From 2026-12-21 DataForSEO bills an extra page for its "poisoned results"
+  // check unless the request turns it off, even at depth 10.
+  it("turns off the poisoned-results check on every Google organic request", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockRejectedValue(new Error("not under test"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchLiveSerp({
+      keyword: "aba",
+      locationCode: 2724,
+      languageCode: "es",
+    }).catch(ignore);
+    await fetchRankCheckSerp({
+      keyword: "aba",
+      keywordId: "kw-1",
+      locationCode: 2724,
+      languageCode: "es",
+      device: "desktop",
+      targetDomain: "example.com",
+      depth: 10,
+    }).catch(ignore);
+    await postRankCheckTasks({
+      tasks: [
+        { keyword: "aba", keywordId: "kw-1", device: "desktop" },
+        { keyword: "aba", keywordId: "kw-1", device: "mobile" },
+      ],
+      locationCode: 2724,
+      languageCode: "es",
+      depth: 10,
+      targetDomain: "example.com",
+    }).catch(ignore);
+
+    const guard = { resolve_poisoned_results: false };
+    expect(
+      fetchMock.mock.calls.map(([url, init]) => [
+        typeof url === "string" || url instanceof URL ? url.toString() : "",
+        parseDataforseoRequestBody(init),
+      ]),
+    ).toEqual([
+      [
+        expect.stringContaining("/v3/serp/google/organic/live/advanced"),
+        [expect.objectContaining(guard)],
+      ],
+      [
+        expect.stringContaining("/v3/serp/google/organic/live/advanced"),
+        [expect.objectContaining(guard)],
+      ],
+      [
+        expect.stringContaining("/v3/serp/google/organic/task_post"),
+        [expect.objectContaining(guard), expect.objectContaining(guard)],
+      ],
+    ]);
   });
 });
 

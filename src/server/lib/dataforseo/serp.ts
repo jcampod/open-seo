@@ -12,25 +12,33 @@ import {
   type DataforseoTaskLike,
 } from "@/server/lib/dataforseo/envelope";
 import { AppError } from "@/server/lib/errors";
+import { MAX_SERP_DEPTH } from "@/shared/rank-tracking";
 
-// Default depth for keyword SERP analysis. DataForSEO crawls (and bills) one
-// Google page of 10 results at a time, and the crawls are sequential, so depth
-// is the single lever on both latency and cost here: every 10 results is
-// another page fetch against the shared 60s request budget. Keep this low —
-// callers that need to see deeper ranks pass an explicit depth. There is no
-// offset/cursor: a deeper request re-crawls pages 1..N/10 from the top, so it
-// replaces the shallow snapshot rather than extending it.
-export const SERP_ANALYSIS_DEPTH = 20;
+// DataForSEO crawls (and bills) one Google page of 10 results at a time, and
+// the crawls are sequential, so depth is the single lever on both latency and
+// cost. This deployment buys only the first page: every organic SERP request
+// (analysis, MCP get_serp_results, rank checks) is capped at MAX_SERP_DEPTH, so
+// no call can pay for a second page. There is no offset/cursor, so a capped
+// request returns the same top 10 a deeper one would start with.
+export const SERP_ANALYSIS_DEPTH = MAX_SERP_DEPTH;
 
-/** DataForSEO bills SERPs in pages of 10; depth outside 10-100 is rejected. */
+/** Depth sent to DataForSEO: at least one page, never more than MAX_SERP_DEPTH. */
+// From 2026-12-21 DataForSEO turns on "poisoned results" detection by
+// default for Google organic, and it bills one extra page even at depth 10.
+// Every Google organic request sends this flag so a request stays one page.
+const SERP_EXTRA_PAGE_GUARD = {
+  resolve_poisoned_results: false,
+} as const;
+
 export function clampSerpDepth(depth: number): number {
-  return Math.min(100, Math.max(10, depth));
+  return Math.min(MAX_SERP_DEPTH, Math.max(10, depth));
 }
 
 /**
  * Stop crawling SERP pages once the target domain is found — DataForSEO only
- * bills the pages crawled, so a page-1 ranking at depth 20 costs one page
- * instead of two. Matching is restricted to organic results and uses
+ * bills the pages crawled. With depth capped at one page this no longer
+ * changes the bill, but it is kept so a raised cap stays cheap for ranking
+ * domains. Matching is restricted to organic results and uses
  * with_subdomains, mirroring buildRankCheckResult exactly: without
  * find_targets_in, a sitelink or PAA mention could stop the crawl before the
  * domain's organic listing and record a false "not ranking".
@@ -104,6 +112,7 @@ export async function fetchLiveSerp(input: {
         device: "desktop",
         os: "windows",
         depth: clampSerpDepth(input.depth ?? SERP_ANALYSIS_DEPTH),
+        ...SERP_EXTRA_PAGE_GUARD,
       },
     ],
   );
@@ -177,6 +186,7 @@ export async function fetchRankCheckSerp(input: {
         device: input.device,
         os: input.device === "desktop" ? "windows" : "android",
         depth,
+        ...SERP_EXTRA_PAGE_GUARD,
         ...stopCrawlOnTarget(input.targetDomain),
       },
     ],
@@ -243,6 +253,7 @@ export async function postRankCheckTasks(input: {
       device: task.device,
       os: task.device === "desktop" ? "windows" : "android",
       depth,
+      ...SERP_EXTRA_PAGE_GUARD,
       // Queued tasks are billed provisionally at full depth at post time;
       // task_get later reports the reduced actual cost when the crawl
       // stopped early. We meter customers on the post-time amount —
