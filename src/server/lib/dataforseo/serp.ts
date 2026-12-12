@@ -23,6 +23,13 @@ import { MAX_SERP_DEPTH } from "@/shared/rank-tracking";
 export const SERP_ANALYSIS_DEPTH = MAX_SERP_DEPTH;
 
 /** Depth sent to DataForSEO: at least one page, never more than MAX_SERP_DEPTH. */
+// From 2026-12-21 DataForSEO turns on "poisoned results" detection by
+// default for Google organic, and it bills one extra page even at depth 10.
+// Every Google organic request sends this flag so a request stays one page.
+const SERP_EXTRA_PAGE_GUARD = {
+  resolve_poisoned_results: false,
+} as const;
+
 export function clampSerpDepth(depth: number): number {
   return Math.min(MAX_SERP_DEPTH, Math.max(10, depth));
 }
@@ -105,6 +112,7 @@ export async function fetchLiveSerp(input: {
         device: "desktop",
         os: "windows",
         depth: clampSerpDepth(input.depth ?? SERP_ANALYSIS_DEPTH),
+        ...SERP_EXTRA_PAGE_GUARD,
       },
     ],
   );
@@ -178,6 +186,7 @@ export async function fetchRankCheckSerp(input: {
         device: input.device,
         os: input.device === "desktop" ? "windows" : "android",
         depth,
+        ...SERP_EXTRA_PAGE_GUARD,
         ...stopCrawlOnTarget(input.targetDomain),
       },
     ],
@@ -244,6 +253,7 @@ export async function postRankCheckTasks(input: {
       device: task.device,
       os: task.device === "desktop" ? "windows" : "android",
       depth,
+      ...SERP_EXTRA_PAGE_GUARD,
       // Queued tasks are billed provisionally at full depth at post time;
       // task_get later reports the reduced actual cost when the crawl
       // stopped early. We meter customers on the post-time amount —
