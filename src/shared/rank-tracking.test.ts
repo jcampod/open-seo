@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { computeNextCheckAt, estimateRankCheckCredits } from "./rank-tracking";
 
 describe("rank tracking cost estimates", () => {
+  // Depth 40 is priced as one page: deeper pages are never fetched.
   it.each([
     {
       method: "live" as const,
@@ -16,8 +17,8 @@ describe("rank tracking cost estimates", () => {
       keywordCount: 1000,
       devices: "both" as const,
       depth: 40,
-      costUsd: 16.64,
-      costCredits: 18_000,
+      costUsd: 5.12,
+      costCredits: 6_000,
     },
     {
       method: "queued" as const,
@@ -32,8 +33,8 @@ describe("rank tracking cost estimates", () => {
       keywordCount: 1000,
       devices: "both" as const,
       depth: 40,
-      costUsd: 4.992,
-      costCredits: 5_000,
+      costUsd: 1.536,
+      costCredits: 1_540,
     },
   ])(
     "matches per-call billing for $method checks",

@@ -59,12 +59,19 @@ export const rankCheckCostApprovalError = (
 // Cost estimation
 // ---------------------------------------------------------------------------
 
+/**
+ * Deepest Google SERP this deployment buys: one page of 10 results. Every
+ * further page is an extra DataForSEO charge, so organic SERP requests are
+ * capped here and the cost model never quotes pages that are not fetched.
+ */
+export const MAX_SERP_DEPTH = 10;
+
 /** DataForSEO cost for a single SERP request at the given depth. */
 export function costPerSerpAtDepth(
   depth: number,
   method: RankCheckMethod,
 ): number {
-  const pages = depth / 10;
+  const pages = Math.min(depth, MAX_SERP_DEPTH) / 10;
   return method === "queued"
     ? QUEUED_BASE_PAGE_COST_USD + (pages - 1) * QUEUED_EXTRA_PAGE_COST_USD
     : LIVE_BASE_PAGE_COST_USD + (pages - 1) * LIVE_EXTRA_PAGE_COST_USD;

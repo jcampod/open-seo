@@ -10,6 +10,8 @@ import {
   postRankCheckTasks,
 } from "@/server/lib/dataforseo/serp";
 
+const ignore = () => undefined;
+
 function parseDataforseoRequestBody(init: RequestInit | undefined): unknown {
   const body = init?.body;
   if (typeof body !== "string") {
@@ -52,6 +54,42 @@ describe("live SERP", () => {
       data: [],
       billing: { costUsd: 0.002 },
     });
+  });
+});
+
+describe("SERP page limit", () => {
+  // This deployment only ever buys the first Google page: every further 10
+  // results is an extra DataForSEO charge.
+  it("never asks DataForSEO for more than one page of results", async () => {
+    // Only the request body matters here, so the response is never parsed.
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockRejectedValue(new Error("not under test"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchLiveSerp({
+      keyword: "aba",
+      locationCode: 2724,
+      languageCode: "es",
+      depth: 100,
+    }).catch(ignore);
+    await fetchLiveSerp({
+      keyword: "aba",
+      locationCode: 2724,
+      languageCode: "es",
+    }).catch(ignore);
+    await postRankCheckTasks({
+      tasks: [{ keyword: "aba", keywordId: "kw-1", device: "desktop" }],
+      locationCode: 2724,
+      languageCode: "es",
+      depth: 100,
+      targetDomain: "example.com",
+    }).catch(ignore);
+
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(parseDataforseoRequestBody(init)).toMatchObject([{ depth: 10 }]);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });
 

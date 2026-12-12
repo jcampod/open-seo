@@ -29,10 +29,20 @@ describe("dataforseoPricing", () => {
       credits: 39,
     },
     {
-      name: "live SERP at the default depth (2 pages)",
+      name: "live SERP at the default depth (1 page)",
       estimateUsd: dataforseoPricing.serp.live({ keyword: "seo", ...location }),
-      rawUsd: 0.0035,
-      credits: 5,
+      rawUsd: 0.002,
+      credits: 3,
+    },
+    {
+      name: "live SERP asked for 100 rows still buys one page",
+      estimateUsd: dataforseoPricing.serp.live({
+        keyword: "seo",
+        ...location,
+        depth: 100,
+      }),
+      rawUsd: 0.002,
+      credits: 3,
     },
     {
       name: "live SERP for a keyword with a search operator (billed 5x)",
@@ -40,8 +50,8 @@ describe("dataforseoPricing", () => {
         keyword: "site:example.com seo",
         ...location,
       }),
-      rawUsd: 0.0175,
-      credits: 23,
+      rawUsd: 0.01,
+      credits: 13,
     },
     {
       name: "Lighthouse run",
