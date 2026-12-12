@@ -76,7 +76,9 @@ describe("rank check task queue", () => {
     // 2026-11-23 (stop_crawl_on_match, find_targets_in, target_search_mode,
     // ignore_targets_in), and depth is passed through unchanged.
     const body = parseDataforseoRequestBody(fetchMock.mock.calls[0]?.[1]);
-    expect(body).toMatchObject([{ depth: 20 }, { depth: 20 }, { depth: 20 }]);
+    // Capped at one page, with DataForSEO's billed poisoned-results check off.
+    const capped = { depth: 10, resolve_poisoned_results: false };
+    expect(body).toMatchObject([capped, capped, capped]);
     const rawBody = JSON.stringify(body);
     for (const key of [
       "stop_crawl_on_match",

@@ -17,9 +17,14 @@ import {
 } from "@/server/lib/dataforseo/envelope";
 import { AppError } from "@/server/lib/errors";
 
-/** DataForSEO bills SERPs in pages of 10; depth outside 10-100 is rejected. */
+/**
+ * DataForSEO bills SERPs in pages of 10. Every Google organic request is
+ * capped at one page (10 results): extra pages are billed and not needed.
+ */
+export const MAX_SERP_DEPTH = 10;
+
 function clampSerpDepth(depth: number): number {
-  return Math.min(100, Math.max(10, depth));
+  return Math.min(MAX_SERP_DEPTH, Math.max(10, depth));
 }
 
 /**
@@ -44,6 +49,11 @@ function withoutRetiredSerpParams<
       for (const key of RETIRED_ORGANIC_SERP_PARAMS) {
         Reflect.deleteProperty(json, key);
       }
+    }
+    if (json && typeof json === "object") {
+      // From 2026-12-21 DataForSEO turns its "poisoned results" check on by
+      // default and bills one extra page for it, even at depth 10.
+      Reflect.set(json, "resolve_poisoned_results", false);
     }
     return json;
   };
@@ -102,7 +112,7 @@ export async function fetchLiveSerp(input: {
         language_code: input.languageCode,
         device: "desktop",
         os: "windows",
-        depth: 100,
+        depth: MAX_SERP_DEPTH,
       }),
     ),
   ]);
